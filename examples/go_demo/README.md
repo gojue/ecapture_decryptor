@@ -1,128 +1,20 @@
-# Go Demo Example
+# Go demo: export HTTP exchanges to HAR
 
-This directory contains a Go language example demonstrating how to use the ecapture_decryptor library.
+This Go command reads a pcap or pcapng capture with the public `DecryptPcapFile` API. It can export a HAR of paired HTTP exchanges, write a JSON array of event metadata, or print counts by protocol and direction. [Command implementation](main.go)
 
-## Overview
+## Run the bundled capture
 
-This demo program showcases the decryption of TLS/SSL traffic from pcap files using the ecapture_decryptor Go API.
+From the v1.4.4 repository root, use Go 1.26.0 or newer. The loopback fixture contains a TLS 1.3 session and includes the matching session secrets in a pcapng Decryption Secrets Block (DSB).
 
-## Features
-
-- Decrypt HTTPS traffic from pcap files
-- Support for multiple output formats:
-  - HAR (HTTP Archive format)
-  - JSON (custom format)
-- TLS/SSL key log file support
-- pcapng DSB support without a separate key log file
-- Support for HTTP/1.1, HTTP/2, HTTP/3, and WebSocket protocols
-
-## Building
-
-From the project root directory:
-
-```bash
-make -C examples/go_demo build
+```sh
+out=$(mktemp -d)
+CGO_ENABLED=0 go run ./examples/go_demo \
+  -pcap test/testdata/http10_ecapture_dsb.pcapng \
+  -har "$out/http10.har" -json "$out/http10.json"
 ```
 
-This will build the binary: `bin/ecapture_decryptor`
+Open `http10.har` in a HAR viewer. The file has one HAR 1.2 entry for `GET https://localhost/legacy`, with HTTP status `200` and the response text `legacy-response`. The JSON file has two `http/1.0` events. The request has `dataLength` 41 and the response has `dataLength` 79. JSON encoding preserves fields such as `direction` and `metadata` and omits the payload bytes in `DecryptedPacket.Data`. For packet-level inspection in Wireshark, open the original pcapng. [HAR converter](har_converter.go) · [Packet JSON fields](../../types/packet.go)
 
-## Usage
+For a classic pcap, or a pcapng whose secrets are stored separately, pass the matching NSS-format key log with `-sslkeylog <file>`. Omit `-har` and `-json` for statistics. Add `-v` to log individual event metadata. To keep the executable, run `make -C examples/go_demo build` from the repository root and use `./bin/ecapture_decryptor` with the same flags.
 
-### Basic Usage
-
-```bash
-./bin/ecapture_decryptor -pcap <pcap_file> -sslkeylog <keylog_file> -har <output.har>
-```
-
-### Output to JSON
-
-```bash
-./bin/ecapture_decryptor -pcap <pcap_file> -sslkeylog <keylog_file> -json <output.json>
-```
-
-### pcapng with embedded DSB
-
-```bash
-./bin/ecapture_decryptor -pcap <pcapng_with_dsb> -json <output.json>
-```
-
-### Example with Test Data
-
-```bash
-./bin/ecapture_decryptor \
-    -pcap test/testdata/all_clients.pcap \
-    -sslkeylog test/testdata/all_clients_sslkey.log \
-    -har test/result/all_clients.har
-```
-
-## Command-Line Options
-
-| Option | Description | Required |
-|--------|-------------|----------|
-| `-pcap` | Input pcap file path | Yes |
-| `-sslkeylog` | External SSL/TLS keylog file path; omit for pcapng with DSB | No |
-| `-har` | Output HAR file path | Optional* |
-| `-json` | Output JSON file path | Optional* |
-
-If neither output option is specified, the program prints decryption statistics.
-
-## Files
-
-- `main.go` - Main program entry point
-- `har_converter.go` - HAR format converter
-- `har_types.go` - HAR format type definitions
-- `json_converter.go` - JSON format converter
-
-## Architecture
-
-```
-main.go
-  ↓
-decryptor.DecryptPcapFile(keylogReader, pcapFile, packets)
-  ↓
-Parse pcap + Decrypt TLS/SSL
-  ↓
-Protocol Parsers (HTTP/1.1, HTTP/2, HTTP/3, WebSocket)
-  ↓
-Output Converters
-  ├─→ HAR Converter (har_converter.go)
-  └─→ JSON Converter (json_converter.go)
-```
-
-## API Usage Example
-
-See [main.go](main.go) for the complete call to
-`decryptor.DecryptPcapFile(keylogReader, pcapFile, packetChan)` and the
-JSON/HAR output handling.
-
-## Testing
-
-Run the test with example data:
-
-```bash
-make -C examples test
-```
-
-Or manually:
-
-```bash
-./bin/ecapture_decryptor \
-    -pcap test/testdata/all_clients.pcap \
-    -sslkeylog test/testdata/all_clients_sslkey.log \
-    -har test/result/all_clients.har
-```
-
-## Related Directories
-
-- `../c_demo/` - C language examples using the static library
-- `../../capi/` - C API wrapper (for C/C++ integration)
-- `../../protocol/` - Protocol parsers implementation
-- `../../crypto/` - TLS/SSL decryption implementation
-
-## Notes
-
-- Requires Go 1.21 or later
-- The decryptor supports multiple TLS/SSL versions
-- SSL keylog file format follows the NSS Key Log format used by browsers
-- Output files can be imported into tools like Wireshark or HAR viewers
-
+To consume payload bytes in your own Go program, see the [Go API and event reference](https://ecapture.cc/decryptor/en/api/).
