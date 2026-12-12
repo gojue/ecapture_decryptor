@@ -364,6 +364,78 @@ func TestQUICZeroCIDInitialBeforePeerCIDPublication(t *testing.T) {
 	}
 }
 
+func TestQUICZeroCIDRetryBeforePeerCIDPublication(t *testing.T) {
+	decode := func(s string) []byte {
+		t.Helper()
+		b, err := hex.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	// RFC 9001 A.4 Retry, between two v1 client Initials with an empty SCID,
+	// packet numbers 1 and 2, and 24 PADDING bytes. The second Initial uses
+	// the Retry SCID for its new keys and echoes the token "token".
+	initial := decode("cb00000001088394c8f03e51570800004029bd6a3aabbc0787c2cee1dd9ca4327ce62563678a8ba3f76008f163d8e6ef056b5d767f2128d1adde9a")
+	retry := decode("ff000000010008f067a5502a4262b5746f6b656e04a265ba2eff4d829058fb3f0f2496ba")
+	secondRetry := decode("ff000000010008f067a5502a4262b67365636f6e64d723de87761c6687e929b1a07d805179")
+	retryCID := decode("f067a5502a4262b5")
+	after := decode("ce0000000108f067a5502a4262b50005746f6b656e4029774ef0ea3dc785cfe70492e8034d29cd026a68c25b5697924cf2890c0d1dd665fe6236fc6889a44b13")
+	for _, mode := range []string{"valid_retry", "forged_retry", "no_retry"} {
+		t.Run(mode, func(t *testing.T) {
+			withRoutingDecryptor(t, types.TransportProtocolUDP, func(e *DecryptorEngine, created *[]*routingDecryptor) {
+				key := types.ConnectionKey{SrcIP: net.IPv4(192, 0, 2, 1), DstIP: net.IPv4(192, 0, 2, 2), SrcPort: 41000, DstPort: 443, Proto: "udp"}
+				e.handleQUICPacket(key, initial, time.Time{})
+				first := (*created)[0]
+				if mode != "no_retry" {
+					packet := bytes.Clone(retry)
+					if mode == "forged_retry" {
+						packet[len(packet)-1] ^= 1
+					}
+					e.handleQUICPacket(key.Reverse(), packet, time.Time{})
+				}
+				if mode == "valid_retry" {
+					// A second valid Retry advertises a different CID before the worker runs.
+					e.handleQUICPacket(key.Reverse(), secondRetry, time.Time{})
+				}
+				at := time.Unix(7, 0)
+				e.handleQUICPacket(key, after, at)
+				if mode != "valid_retry" {
+					// A new Initial can carry a token from a previous connection.
+					if len(*created) != 2 || len(first.client) != 1 || len((*created)[1].client) != 1 || !bytes.Equal((*created)[1].client[0], after) {
+						t.Fatal("token-bearing independent Initial was not routed to its own connection")
+					}
+					return
+				}
+				if len(*created) != 1 {
+					t.Fatalf("valid Retry split one connection into %d", len(*created))
+				}
+				// The fake worker publishes the authenticated Retry CID only now.
+				route := e.quic.routes[first.addr.String()]
+				ready, err := e.quicCIDUpdate(route, retryCID, false, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				delivered := first.client
+				for _, p := range ready {
+					if !p.IsClient || !p.Time.Equal(at) {
+						t.Fatal("queued Initial lost its direction or timestamp")
+					}
+					delivered = append(delivered, p.Data)
+				}
+				if len(delivered) != 2 || !bytes.Equal(delivered[1], after) {
+					t.Fatal("retrying Initial was not delivered exactly once")
+				}
+				reply := append([]byte{0x40}, bytes.Repeat([]byte{0xff}, 24)...)
+				e.handleQUICPacket(key.Reverse(), reply, time.Time{})
+				if len(first.server) != 3 || !bytes.Equal(first.server[0], retry) || !bytes.Equal(first.server[1], secondRetry) || !bytes.Equal(first.server[2], reply) || e.connectionError() != nil || len(e.quic.pending) != 0 {
+					t.Fatal("reverse traffic became ambiguous or remained unrouted")
+				}
+			})
+		})
+	}
+}
+
 func TestQUICZeroCIDTupleIsolationAndCleanup(t *testing.T) {
 	withRoutingDecryptor(t, types.TransportProtocolUDP, func(e *DecryptorEngine, created *[]*routingDecryptor) {
 		// Header-only packets exercise the router with the existing fake worker.

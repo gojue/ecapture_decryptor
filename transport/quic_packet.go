@@ -346,6 +346,14 @@ func IsQUICClientInitial(data, initialDCID []byte) bool {
 	return err == nil
 }
 
+// IsValidQUICRetry checks a Retry integrity tag against the original DCID.
+// It does not authenticate the sender or validate the handshake state.
+func IsValidQUICRetry(data, originalDCID []byte) bool {
+	h, err := InspectQUICHeader(data)
+	return err == nil && h.Long && h.Type == QUICPacketTypeRetry &&
+		validQUICRetry(quicPacket{data: data, version: h.Version, pnOffset: h.Length}, originalDCID)
+}
+
 // RFC 9001 §5.8 and RFC 9369 §3.3.3. This public integrity key detects corrupt
 // Retry packets; it does not authenticate the server's identity.
 func validQUICRetry(packet quicPacket, originalDCID []byte) bool {
