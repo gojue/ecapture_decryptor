@@ -14,7 +14,10 @@ const (
 // implement the normal TCP serial-number comparison within a 2 GiB window.
 type tcpDirection struct {
 	next         uint32
+	finSeq       uint32
 	started      bool
+	finSeen      bool
+	closed       bool
 	pending      map[uint32][]byte
 	pendingBytes int
 }
@@ -27,8 +30,21 @@ func (d *tcpDirection) Start(next uint32) {
 	}
 }
 
+// takeFIN reports a half-close once, after all bytes preceding the FIN are
+// contiguous. A gap can be filled by a later segment without the FIN flag.
+func (d *tcpDirection) takeFIN(fin bool, end uint32) bool {
+	if fin && !d.finSeen {
+		d.finSeq, d.finSeen = end, true
+	}
+	if !d.finSeen || d.closed || !d.started || int32(d.next-d.finSeq) < 0 {
+		return false
+	}
+	d.closed = true
+	return true
+}
+
 func (d *tcpDirection) Push(seq uint32, payload []byte) ([][]byte, error) {
-	if len(payload) == 0 {
+	if d.closed || len(payload) == 0 {
 		return nil, nil
 	}
 	if !d.started {
