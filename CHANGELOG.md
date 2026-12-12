@@ -1,3 +1,11 @@
+# v1.4.6 (2026-12-13)
+
+## Fixed
+
+* Keep HTTP/3 requests and responses on the correct QUIC connection when a client with a zero-length connection ID processes a Retry before the SDK worker registers the new server connection ID.
+
+<hr>
+
 # v1.4.5 (2026-12-12)
 
 ## Fixed
