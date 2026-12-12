@@ -1,3 +1,11 @@
+# v1.4.5 (2026-12-12)
+
+## Fixed
+
+* Preserve TLS data when a TCP FIN arrives before earlier segments. The SDK now delivers the reassembled bytes before closing that direction, preventing a missing HTTP response when the capture contains all of its packets. [#23](https://github.com/gojue/ecapture_decryptor/pull/23)
+
+<hr>
+
 # v1.4.4 (2026-11-13)
 
 ## Fixed
