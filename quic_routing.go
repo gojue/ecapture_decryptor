@@ -28,6 +28,8 @@ type quicRoute struct {
 	aliases       []quicTuple
 	initialSource string
 	initialDCID   string
+	retryVersion  uint32 // Original version until the worker publishes a server CID.
+	retrySource   string // First integrity-checked Retry, scoped to the original tuple.
 }
 type quicBinding struct {
 	route   *quicRoute
@@ -137,12 +139,14 @@ func (e *DecryptorEngine) matchQUICLocked(key types.ConnectionKey, data []byte, 
 				}
 			}
 			if len(matches) == 0 && len(h.SCID) == 0 {
-				// A zero SCID cannot link a client's later Initial to a CID in
-				// an unread server flight. On its original tuple, authenticate
-				// against the original Initial keys before selecting a route.
+				// After Retry the client uses the new DCID for Initial protection,
+				// even if the worker has not yet published the Retry CID.
 				for _, route := range e.quic.routes {
-					if route.zero[0] && key.String() == route.aliases[0].forward &&
-						transport.IsQUICClientInitial(data, []byte(route.initialDCID)) {
+					if !route.zero[0] || key.String() != route.aliases[0].forward {
+						continue
+					}
+					retried := route.retrySource != "" && h.Version == route.retryVersion && string(h.DCID) == route.retrySource
+					if retried || transport.IsQUICClientInitial(data, []byte(route.initialDCID)) {
 						matches[quicBinding{route: route}] = true
 					}
 				}
@@ -206,6 +210,10 @@ func (e *DecryptorEngine) quicCIDUpdate(route *quicRoute, cid []byte, ownerClien
 	}
 	if retire {
 		return nil, nil
+	}
+	if !ownerClient && string(cid) != route.initialDCID {
+		// The worker now owns routing, including any future CID retirement.
+		route.retryVersion, route.retrySource = 0, ""
 	}
 	var ready []transport.QUICRoutedPacket
 	pending := e.quic.pending
@@ -279,7 +287,7 @@ func (e *DecryptorEngine) handleQUICPacket(key types.ConnectionKey, data []byte,
 		}
 		original := key
 		original.Generation = 0
-		route := &quicRoute{key: key.String(), decryptor: dec, initialSource: string(h.SCID), initialDCID: string(h.DCID), aliases: []quicTuple{{original.String(), original.Reverse().String()}}}
+		route := &quicRoute{key: key.String(), decryptor: dec, initialSource: string(h.SCID), initialDCID: string(h.DCID), retryVersion: h.Version, aliases: []quicTuple{{original.String(), original.Reverse().String()}}}
 		route.cids = [2]map[string]bool{make(map[string]bool), make(map[string]bool)}
 		e.mu.Lock()
 		e.quic.routes[route.key] = route
@@ -332,6 +340,13 @@ func (e *DecryptorEngine) handleQUICPacket(key types.ConnectionKey, data []byte,
 		e.quic.bytes += len(data)
 		e.mu.Unlock()
 		return
+	}
+	route := binding.route
+	if h.Type == transport.QUICPacketTypeRetry && binding.reverse && len(h.DCID) == 0 &&
+		h.Version == route.retryVersion && route.retrySource == "" && len(h.SCID) > 0 &&
+		string(h.SCID) != route.initialDCID && transport.IsValidQUICRetry(data, []byte(route.initialDCID)) {
+		// A routing hint only. The worker still verifies the Retry and echoed token.
+		route.retrySource = string(h.SCID)
 	}
 	e.lastActivity[binding.route.key] = time.Now()
 	e.noteQUICTupleLocked(binding, key)
