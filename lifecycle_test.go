@@ -99,6 +99,48 @@ func TestIdleReaperKeepsActiveConnectionsAndReleasesIdleOnes(t *testing.T) {
 	})
 }
 
+func TestTCPFINWaitsForMissingBytes(t *testing.T) {
+	withRoutingDecryptor(t, types.TransportProtocolTCP, func(engine *DecryptorEngine, created *[]*routingDecryptor) {
+		engine.handlePacket(lifecycleIP(), lifecyclePacket(41000, true, false), time.Time{})
+		conn := (*created)[0]
+		server := transport.NewIPv4Adapter(&layers.IPv4{SrcIP: net.IPv4(192, 0, 2, 2), DstIP: net.IPv4(192, 0, 2, 1)})
+		send := func(seq uint32, syn, fin bool, data string) {
+			tcp := &layers.TCP{SrcPort: 443, DstPort: 41000, Seq: seq, SYN: syn, ACK: true, FIN: fin}
+			tcp.Payload = []byte(data)
+			engine.handlePacket(server, transport.NewTCPAdapter(tcp), time.Time{})
+		}
+
+		// Four response bytes wrap the sequence number to zero. Both copies
+		// of the FIN arrive before the response, which has no FIN of its own.
+		const start = ^uint32(0) - 3
+		send(start-1, true, false, "")
+		send(0, false, true, "")
+		send(0, false, true, "")
+		send(start+2, false, false, "cd")
+		if conn.serverClosed || len(conn.server) != 0 {
+			t.Fatal("early FIN closed the server or delivered data across a gap")
+		}
+		send(start, false, false, "ab")
+		if !conn.serverClosed || conn.clientClosed || string(bytes.Join(conn.server, nil)) != "abcd" {
+			t.Fatal("filling the gap must deliver the whole response and close only the server")
+		}
+
+		// The client can still send data, including a FIN with a payload.
+		last := lifecyclePacket(41000, false, false)
+		last.Seq, last.FIN, last.Payload = 103, true, []byte("cd")
+		engine.handlePacket(lifecycleIP(), last, time.Time{})
+		if conn.clientClosed {
+			t.Fatal("client FIN with data closed across a gap")
+		}
+		first := lifecyclePacket(41000, false, false)
+		first.Seq, first.Payload = 101, []byte("ab")
+		engine.handlePacket(lifecycleIP(), first, time.Time{})
+		if !conn.clientClosed || string(bytes.Join(conn.client, nil)) != "abcd" {
+			t.Fatal("FIN payload was not delivered after the missing bytes")
+		}
+	})
+}
+
 func TestTCPResetClosesBothDirections(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

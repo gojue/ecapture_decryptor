@@ -531,6 +531,7 @@ func (e *DecryptorEngine) handlePacket(ip types.IPLayer, transportLayer types.Tr
 	}
 	ct.GetAddr().Process.Merge(key.Process, isReverse)
 	payload := transportLayer.GetPayload()
+	closeDirection := transportLayer.IsFIN()
 	var chunks [][]byte
 	if tcp, ok := transportLayer.(*transport.TCPAdapter); ok {
 		if flow == nil {
@@ -556,6 +557,7 @@ func (e *DecryptorEngine) handlePacket(ip types.IPLayer, transportLayer types.Tr
 			_ = ct.Close()
 			return
 		}
+		closeDirection = direction.takeFIN(tcp.FIN, seq+uint32(len(payload)))
 	} else if len(payload) > 0 {
 		chunks = [][]byte{payload}
 	}
@@ -582,7 +584,7 @@ func (e *DecryptorEngine) handlePacket(ip types.IPLayer, transportLayer types.Tr
 		// Close also cancels key acquisition and is reserved for engine shutdown.
 		_ = ct.CloseClient()
 		_ = ct.CloseServer()
-	} else if transportLayer.IsFIN() {
+	} else if closeDirection {
 		if isReverse {
 			_ = ct.CloseServer()
 		} else {
