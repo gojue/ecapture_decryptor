@@ -349,6 +349,32 @@ func processTrailer(pid uint32, name string, endpoint byte, legacy bool) []byte 
 }
 
 func TestProcessTrailerBoundaries(t *testing.T) {
+	// Raw IP has no Ethernet minimum frame size, even for short UDP packets.
+	for _, ipv6 := range []bool{false, true} {
+		raw := make([]byte, 28)
+		if ipv6 {
+			raw = make([]byte, 48)
+			raw[0], raw[5], raw[6] = 0x60, 8, 17
+		} else {
+			raw[0], raw[3], raw[9] = 0x45, 28, 17
+		}
+		raw[len(raw)-3] = 8 // UDP length
+		trailer := processTrailer(42, "raw", 1, false)
+		decode := func(data []byte) *types.ConnectionProcess {
+			return packetProcess(gopacket.NewPacket(data, layers.LinkTypeRaw, gopacket.Default))
+		}
+		info := decode(append(raw, trailer...))
+		if info == nil {
+			t.Fatalf("lost raw IP trailer (ipv6=%v)", ipv6)
+		}
+		if pid, name := info.Identity("request"); pid != 42 || name != "raw" {
+			t.Fatal("lost raw IP process identity")
+		}
+		padded := append(raw, make([]byte, 60-len(raw))...)
+		if decode(append(padded, trailer...)) != nil || decode(append(raw, trailer[:8]...)) != nil {
+			t.Fatal("accepted misplaced or truncated raw IP trailer")
+		}
+	}
 	// Historical Ethernet encoders pad short IP packets before the trailer.
 	for _, vlan := range []bool{false, true} {
 		header := 14
@@ -409,13 +435,17 @@ func TestProcessTrailerBoundaries(t *testing.T) {
 // synthetic. This checks real TLS/QUIC parsing, DSBs, callbacks and stable IDs.
 func TestCaptureProcessFileAndStream(t *testing.T) {
 	for _, fixture := range []struct {
-		name string
-		port layers.TCPPort
+		name     string
+		port     layers.TCPPort
+		linkType layers.LinkType
 	}{
-		{"http11_keepalive_chunked", 44435}, {"http2_multiplex", 44436}, {"http3_loopback", 44433},
+		{"http11_keepalive_chunked", 44435, layers.LinkTypeEthernet},
+		{"http2_multiplex", 44436, layers.LinkTypeEthernet},
+		{"http3_loopback", 44433, layers.LinkTypeEthernet},
+		{"http11_keepalive_chunked", 44435, layers.LinkTypeRaw},
 	} {
 		for _, legacy := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/legacy=%v", fixture.name, legacy), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/legacy=%v/%s", fixture.name, legacy, fixture.linkType), func(t *testing.T) {
 				file, err := os.Open("test/testdata/" + fixture.name + "_tcpdump_no_dsb.pcapng")
 				if err != nil {
 					t.Fatal(err)
@@ -426,7 +456,7 @@ func TestCaptureProcessFileAndStream(t *testing.T) {
 					t.Fatal(err)
 				}
 				var encoded bytes.Buffer
-				writer, err := pcapgo.NewNgWriter(&encoded, layers.LinkTypeEthernet)
+				writer, err := pcapgo.NewNgWriter(&encoded, fixture.linkType)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -439,6 +469,13 @@ func TestCaptureProcessFileAndStream(t *testing.T) {
 						t.Fatal(err)
 					}
 					packet := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
+					if fixture.linkType == layers.LinkTypeRaw {
+						ip := packet.NetworkLayer()
+						if ip == nil {
+							t.Fatal("expected IP packet in TCP fixture")
+						}
+						raw = append(bytes.Clone(ip.LayerContents()), ip.LayerPayload()...)
+					}
 					pid, name := uint32(101), "client"
 					annotate := true
 					if tcp, ok := packet.Layer(layers.LayerTypeTCP).(*layers.TCP); ok {
@@ -453,9 +490,9 @@ func TestCaptureProcessFileAndStream(t *testing.T) {
 					}
 					if annotate {
 						raw = append(raw, processTrailer(pid, name, 1, legacy)...)
-						ci.CaptureLength = len(raw)
-						ci.Length = len(raw)
 					}
+					ci.CaptureLength = len(raw)
+					ci.Length = len(raw)
 					var args *types.ProcessArgs
 					if annotate && !legacy {
 						args = captureTestArgs(name)

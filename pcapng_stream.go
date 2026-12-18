@@ -190,40 +190,52 @@ func (r *pcapngBlockReader) nextBlock() ([]byte, error) {
 	return block, nil
 }
 
-// packetProcess reads eCapture's historical big-endian Ethernet trailer. It is
-// packet data, not an EPB option; pcapgo preserves it in file and streaming APIs.
+// packetProcess reads eCapture's big-endian trailer from Ethernet or raw IP
+// packet data. pcapgo preserves it in both file and streaming APIs.
 func packetProcess(packet gopacket.Packet, argv ...*types.ProcessArgs) *types.ConnectionProcess {
-	eth, ok := packet.Layer(layers.LayerTypeEthernet).(*layers.Ethernet)
-	if !ok {
+	decoded := packet.Layers()
+	if len(decoded) == 0 {
 		return nil
 	}
-	data := packet.Data()
-	offset := len(eth.Contents)
-	// VLAN headers precede the IP packet and are retained unchanged.
-	for _, layer := range packet.Layers() {
-		if vlan, ok := layer.(*layers.Dot1Q); ok {
+	offset := 0
+	eth, ethernet := decoded[0].(*layers.Ethernet)
+	if ethernet {
+		offset = len(eth.Contents)
+		decoded = decoded[1:]
+		for len(decoded) > 0 {
+			vlan, ok := decoded[0].(*layers.Dot1Q)
+			if !ok {
+				break
+			}
 			offset += len(vlan.Contents)
+			decoded = decoded[1:]
 		}
 	}
-	if ip, ok := packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4); ok {
+	// Use only the outer IP header, including when the packet starts at L3.
+	if len(decoded) == 0 {
+		return nil
+	}
+	switch ip := decoded[0].(type) {
+	case *layers.IPv4:
 		if ip.IHL < 5 || int(ip.Length) < int(ip.IHL)*4 {
 			return nil
 		}
 		offset += int(ip.Length)
-	} else if ip, ok := packet.Layer(layers.LayerTypeIPv6).(*layers.IPv6); ok {
+	case *layers.IPv6:
 		if ip.Length == 0 {
 			return nil
 		} // no inferred jumbo-payload boundary
 		offset += 40 + int(ip.Length)
-	} else {
+	default:
 		return nil
 	}
+	data := packet.Data()
 	if offset > len(data) {
 		return nil
 	}
 	trailer := data[offset:]
 	// Ethernet minimum-frame zero padding may precede an appended trailer.
-	if offset < 60 && len(trailer) >= 60-offset && bytes.Equal(trailer[:60-offset], make([]byte, 60-offset)) {
+	if ethernet && offset < 60 && len(trailer) >= 60-offset && bytes.Equal(trailer[:60-offset], make([]byte, 60-offset)) {
 		trailer = trailer[60-offset:]
 	}
 	if len(trailer) < 9 || binary.BigEndian.Uint32(trailer) != 0xCC0C4CFC {

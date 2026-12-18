@@ -26,14 +26,16 @@
 
 ```sh
 go mod edit -replace=github.com/google/gopacket@v1.1.19=github.com/cfc4n/gopacket@v1.1.20
-go get github.com/gojue/ecapture_decryptor@v1.4.4
+go get github.com/gojue/ecapture_decryptor@v1.4.7
 ```
 
 要链接预编译的 C 库，按应用的运行平台选择发布包。[C 与 C++ 集成](https://ecapture.cc/decryptor/zh/native/) · [官方二进制包](https://github.com/gojue/ecapture_decryptor/releases)
 
 ## 解密 pcapng 文件
 
-在 v1.4.4 仓库根目录运行以下命令。测试文件记录了回环接口上的一次 TLS 1.3 会话，并内嵌所需密钥。输出统计中应有一条 HTTP/1.0 请求和一条响应。
+文件和流式 API 均可读取 eCapture 在以太网帧和原始 IP 包（`LINKTYPE_RAW`）中记录的进程信息。
+
+在仓库根目录运行以下命令。测试文件记录了回环接口上的一次 TLS 1.3 会话，并内嵌所需密钥。输出统计中应有一条 HTTP/1.0 请求和一条响应。
 
 ```sh
 go run ./examples/go_demo -pcap test/testdata/http10_ecapture_dsb.pcapng
