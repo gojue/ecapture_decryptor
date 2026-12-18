@@ -547,12 +547,13 @@ type DecryptedPacket struct {
 
 #### PID / PName 归属
 
-文件和增量 pcapng API 均读取 eCapture 的以太网包尾元信息；它不是
-EPB option 或 Custom Block。历史格式为大端 `0xCC0C4CFC`、uint32 PID、
+文件和增量 pcapng API 均从以太网帧或原始 IP 包（`LINKTYPE_RAW`）的
+尾部读取 eCapture 进程信息。历史格式为大端 `0xCC0C4CFC`、uint32 PID、
 uint8 Comm 长度及最多 16 字节 Comm，可带四字节全零 FCS 占位。
 新格式在 Comm 后、FCS 前附加版本 `1` 和端点标志（`1`=包源端，
-`2`=包目的端）。支持 IPv4/IPv6、VLAN 和最小以太网帧的零填充；
-仅在 IP 声明的包尾边界解析，不扫描应用载荷中的魔数。
+`2`=包目的端）。解析器根据最外层 IPv4/IPv6 头声明的长度定位包尾，
+只对以太网帧处理 VLAN 和最小帧长的零填充。原始 IP 包的元信息紧跟
+IP 包末尾。解析器不会在应用载荷中搜索魔数。
 
 归属只表示采集端实际观察的本机进程，不表示远端进程。仅观察到一个
 本机端点时，请求与响应使用该进程；loopback 两端均有可靠元信息时，

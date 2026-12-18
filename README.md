@@ -26,14 +26,16 @@ In an independent Go module using Go 1.26.0 or newer, declare the gopacket repla
 
 ```sh
 go mod edit -replace=github.com/google/gopacket@v1.1.19=github.com/cfc4n/gopacket@v1.1.20
-go get github.com/gojue/ecapture_decryptor@v1.4.4
+go get github.com/gojue/ecapture_decryptor@v1.4.7
 ```
 
 For a build using a precompiled C library, choose the archive for the application's target. [C and C++ integration](https://ecapture.cc/decryptor/en/native/) · [Official binaries](https://github.com/gojue/ecapture_decryptor/releases)
 
 ## Decrypt a pcapng file
 
-Run this in the v1.4.4 repository root. The pcapng embeds the secrets for a recorded TLS 1.3 loopback exchange. The report contains an HTTP/1.0 request and response.
+The file and streaming APIs read eCapture process metadata from both Ethernet and raw IP (`LINKTYPE_RAW`) packets when present.
+
+Run this in the repository root. The pcapng embeds the secrets for a recorded TLS 1.3 loopback exchange. The report contains an HTTP/1.0 request and response.
 
 ```sh
 go run ./examples/go_demo -pcap test/testdata/http10_ecapture_dsb.pcapng

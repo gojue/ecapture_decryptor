@@ -1,3 +1,11 @@
+# v1.4.7 (2026-12-18)
+
+## Fixed
+
+* Preserve eCapture process IDs, names and available arguments when reading raw IPv4 and IPv6 packets in pcapng files and streams. See [gojue/ecapture#1160](https://github.com/gojue/ecapture/issues/1160).
+
+<hr>
+
 # v1.4.6 (2026-12-13)
 
 ## Fixed
